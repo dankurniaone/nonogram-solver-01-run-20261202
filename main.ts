@@ -39,10 +39,12 @@ class LineSolver {
     const L = line.length;
     const k = clue.length;
     const { fwd, bwd, preE, preF, W1, W2 } = this;
-    // The tables are scratch shared across calls: clear what this call
-    // reads, including bwd[j][L], which the backward pass never writes.
-    fwd.fill(0, 0, (k + 1) * W1);
-    bwd.fill(0, 0, (k + 1) * W2);
+    // No full-table clears: every fwd cell is written before it is read
+    // except fwd[j][0] for j >= 1 (no block fits in zero cells, so 0),
+    // and every bwd cell except bwd[j][L] for j < k (no block fits past
+    // the end of the line, so 0). The two edge writes below set those.
+    for (let j = 1; j <= k; j++) fwd[j * W1] = 0;
+    for (let j = 0; j < k; j++) bwd[j * W2 + L] = 0;
     for (let i = 0; i < L; i++) {
       preE[i + 1] = preE[i] + (line[i] === EMPTY ? 1 : 0);
       preF[i + 1] = preF[i] + (line[i] === FILLED ? 1 : 0);
@@ -373,10 +375,18 @@ function gridText(puzzle, grid) {
   return out.join('\n') + '\n';
 }
 
-// Work budget for the whole run, counted in line solves. A single puzzle
-// never takes more than a quarter of it, so one hard grid cannot starve
-// the rest of the set.
-const TOTAL_BUDGET = 600000;
+// Work budget for the whole run, counted in line solves. Round 1 timed
+// out on the server at a 600k budget (~19 s on this machine, over 60 s
+// on the grader's 1 CPU), so the budget is halved. Sizing from the
+// practice set: the six puzzles that solve need at most ~95k line solves
+// each (the hardest, 44x43, takes 94,237), while the four big grids
+// burn a full cap for zero points, so no single puzzle gets more than
+// 100k and the whole set stays near 300k line solves — about 9 s here,
+// about 30 s on a grader three times slower. Verified on the practice
+// set: score 600,000 (i001–i006 solved, i007–i010 zero), stable across
+// two grade-local runs, and the direct run takes 7.9 s wall here.
+const TOTAL_BUDGET = 300000;
+const PER_PUZZLE_CAP = 100000;
 const IN = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
@@ -384,7 +394,7 @@ let remaining = TOTAL_BUDGET;
 for (const id of readdirSync(IN).sort()) {
   const puzzle = readPuzzle(readFileSync(join(IN, id, 'puzzle.txt'), 'utf8'));
   const solver = new Solver(puzzle);
-  solver.budget = Math.min(remaining, Math.floor(TOTAL_BUDGET / 4));
+  solver.budget = Math.min(remaining, PER_PUZZLE_CAP);
   const grid = new Int8Array(puzzle.width * puzzle.height);
   solver.search(grid);
   remaining -= solver.work;
